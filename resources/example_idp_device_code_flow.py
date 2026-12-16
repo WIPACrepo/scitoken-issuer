@@ -55,22 +55,23 @@ import base64
 import json
 import logging
 import os
-from pathlib import Path
 import secrets
 import socket
 import sys
 import threading
 import time
-from typing import Any, Callable
-from unittest.mock import patch
 import urllib.parse
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+from unittest.mock import patch
 
-from cryptography.hazmat.primitives.asymmetric import rsa
 import jwt
 import requests
-from requests.auth import HTTPBasicAuth
 import tornado.httputil
 import tornado.web
+from cryptography.hazmat.primitives.asymmetric import rsa
+from requests.auth import HTTPBasicAuth
 
 logger = logging.getLogger('example')
 
