@@ -236,7 +236,8 @@ class IDPToken(IDPHandler):
                 if not username:
                     return self.oauth_error(400, 'invalid_grant', 'invalid refresh_token')
             case other:
-                return self.oauth_error(400, 'unsupported_grant_type', other)
+                logger.debug('unsupported grant type: %r', other)
+                return self.oauth_error(400, 'unsupported_grant_type', 'unsupported grant_type')
 
         self.write(self.idp.make_token_response(username))
 
