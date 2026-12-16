@@ -230,7 +230,7 @@ def do_device_login(user):
                 'password': 'test',
             }
             cookies = requests.utils.dict_from_cookiejar(r.cookies)
-            r2 = session.post(action, data=data, cookies=cookies)
+            r2 = session.post(action, data=data, cookies=cookies)  # ty: ignore
             logging.info('cookies2: %r', r2.cookies)
             try:
                 r2.raise_for_status()

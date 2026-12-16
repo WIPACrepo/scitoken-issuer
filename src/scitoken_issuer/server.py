@@ -266,7 +266,7 @@ class BaseHandler(TokenMixin, RestHandler):  # ty: ignore[incompatible-attribute
 
 class Main(BaseHandler):
     """The main page"""
-    def get(self):  # ty: ignore[incompatible-method-override]
+    def get(self):  # ty: ignore
         self.write({})
 
 
@@ -991,7 +991,7 @@ class Health(BaseHandler):
 
     Mostly for Kubernetes health checks.
     """
-    async def get(self):  # ty: ignore[incompatible-method-override]
+    async def get(self):  # ty: ignore
         ret = {}
         try:
             self.validate.base_path.exists()
