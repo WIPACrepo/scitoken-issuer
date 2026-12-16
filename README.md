@@ -13,7 +13,7 @@ IceCube / WIPAC SciToken Issuer
     <dt><sub>Keywords</sub></dt>
     <dd><sub>transfer</sub></dd>
     <dt><sub>URLs</sub></dt>
-    <dd><sub><a href='https://github.com/WIPACrepo/scitoken-issuer'>repository</a>&nbsp;&nbsp;·&nbsp;&nbsp;<a href='https://github.com/WIPACrepo/scitoken-issuer'>Homepage</a>&nbsp;&nbsp;·&nbsp;&nbsp;<a href='https://github.com/WIPACrepo/scitoken-issuer/issues'>Tracker</a>&nbsp;&nbsp;·&nbsp;&nbsp;<a href='https://github.com/WIPACrepo/scitoken-issuer'>Source</a></sub></dd>
+    <dd><sub><a href='https://github.com/WIPACrepo/scitoken-issuer'>Homepage</a>&nbsp;&nbsp;·&nbsp;&nbsp;<a href='https://github.com/WIPACrepo/scitoken-issuer'>Source</a>&nbsp;&nbsp;·&nbsp;&nbsp;<a href='https://github.com/WIPACrepo/scitoken-issuer/issues'>Tracker</a>&nbsp;&nbsp;·&nbsp;&nbsp;<a href='https://github.com/WIPACrepo/scitoken-issuer'>repository</a></sub></dd>
 </dl>
 
 <br>

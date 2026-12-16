@@ -26,81 +26,33 @@ import requests.exceptions
 import scitoken_issuer.config
 import scitoken_issuer.server
 from scitoken_issuer.server import Server
+from scitoken_issuer.keycloak_bootstrap import Bootstrap
 
 from .util import env
 
 
 @pytest.fixture(scope='module')
 def keycloak_bootstrap(monkeysession, port):
-    monkeysession.setenv('KEYCLOAK_REALM', 'testrealm')
-    monkeysession.setenv('KEYCLOAK_CLIENT_ID', 'testclient')
-    monkeysession.setenv('USERNAME', 'admin')
-    monkeysession.setenv('PASSWORD', 'admin')
     if 'KEYCLOAK_URL' not in os.environ:
         monkeysession.setenv('KEYCLOAK_URL', 'http://localhost:8080')
-
-    secret = bootstrap.bootstrap()
-    monkeysession.setenv('KEYCLOAK_CLIENT_SECRET', secret)
+    b = Bootstrap(keycloak_realm='testrealm', keycloak_admin_username='admin', keycloak_admin_password='admin')
+    monkeysession.setenv('KEYCLOAK_CLIENT_ID', 'testclient')
+    b.bootstrap_realm()
 
     try:
-        token = partial(get_token, os.environ['KEYCLOAK_URL'],
-                client_id='testclient',
-                client_secret=secret,
-        )
+        idp_secret = b.bootstrap_client('idp_client', root_url=f'http://localhost:{port}')
         rest_client = RestClient(
-            f'{os.environ["KEYCLOAK_URL"]}/auth/admin/realms/testrealm',
-            token=token,
+            f'{b.keycloak_url}/admin/realms/testrealm',
+            token=lambda: b.keycloak_admin_token,
             retries=0,
         )
 
-        tok = bootstrap.get_token()
-        url = f'{os.environ["KEYCLOAK_URL"]}/auth/admin/realms/testrealm/clients'
-        args = {
-            'authorizationServicesEnabled': False,
-            'clientId': 'idp_client',
-            'consentRequired': False,
-            'defaultClientScopes': ['web-origins', 'roles', 'profile'],
-            'directAccessGrantsEnabled': True,
-            'enabled': True,
-            'fullScopeAllowed': True,
-            'implicitFlowEnabled': False,
-            'optionalClientScopes': ['offline_access', 'microprofile-jwt', 'email'],
-            'serviceAccountsEnabled': False,
-            'standardFlowEnabled': True,
-            'rootUrl': f'http://localhost:{port}',
-            'redirectUris': [f'http://localhost:{port}/*'],
-            'publicClient': False,
-        }
-        r = requests.post(url, json=args,
-                        headers={'Authorization': f'bearer {tok}'})
-
-        url = f'{os.environ["KEYCLOAK_URL"]}/auth/admin/realms/testrealm/clients'
-        r = requests.get(url, headers={'Authorization': f'bearer {tok}'})
-        r.raise_for_status()
-        clients = r.json()
-        if not any(c['clientId'] == 'idp_client' for c in clients):
-            raise Exception(f'failed to create client "idp_client"')
-        kc_id = None
-        for c in clients:
-            if c['clientId'] == 'idp_client':
-                kc_id = c['id']
-                break
-
-        url = f'{os.environ["KEYCLOAK_URL"]}/auth/admin/realms/testrealm/clients/{kc_id}/client-secret'
-        r = requests.get(url, headers={'Authorization': f'bearer {tok}'})
-        r.raise_for_status()
-        idp_secret = r.json()['value']
-        if not idp_secret:
-            raise Exception('failed to get client_secret for "idp_client"')
-
-        with env(IDP_ADDRESS=f'{os.environ["KEYCLOAK_URL"]}/auth/realms/testrealm',
+        with env(IDP_ADDRESS=f'{b.keycloak_url}/realms/testrealm',
                  IDP_CLIENT_ID='idp_client',
                  IDP_CLIENT_SECRET=idp_secret):
             yield rest_client
     finally:
-        tok = bootstrap.get_token()
-        bootstrap.delete_service_role('testclient', token=tok)
-        bootstrap.delete_realm('testrealm', token=tok)
+        b.delete_realm()
 
 
 @pytest_asyncio.fixture
@@ -237,11 +189,12 @@ async def test_registration(server):
 
         with pytest.raises(requests.exceptions.HTTPError) as exc:
             await rc.request('PUT', path, {})
+        assert exc.value.response is not None
         assert 405 == exc.value.response.status_code
 
 
 @asynccontextmanager
-async def make_client(server, scopes=[]):
+async def make_client(server, scopes=[], alg='RS256'):
     async with register_client(server, scopes=['openid', 'storage.read', 'storage.modify']) as data:
         logging.debug('doing device grant')
         rc = DeviceGrantAuth(
@@ -252,6 +205,7 @@ async def make_client(server, scopes=[]):
             scopes=scopes,
             timeout=1,
             retries=0,
+            algorithms=[alg]
         )
         yield rc
 
@@ -276,7 +230,7 @@ def do_device_login(user):
                 'password': 'test',
             }
             cookies = requests.utils.dict_from_cookiejar(r.cookies)
-            r2 = session.post(action, data=data, cookies=cookies)
+            r2 = session.post(action, data=data, cookies=cookies)  # ty: ignore
             logging.info('cookies2: %r', r2.cookies)
             try:
                 r2.raise_for_status()
@@ -299,7 +253,7 @@ async def test_device_auth(key, server, storage, monkeypatch):
 
                 async def common(scopes):
                     login.reset_mock()
-                    async with make_client(address, scopes) as rc:
+                    async with make_client(address, scopes, alg=key) as rc:
                         token = rc._openid_token()
                         assert token
                         assert rc.refresh_token
@@ -320,6 +274,7 @@ async def test_device_auth(key, server, storage, monkeypatch):
                         with pytest.raises(Exception) as e:
                             await common(['storage.modify:/data/ana/project1/sub1'])
                         cause: requests.HTTPError = e.value.__cause__  # type: ignore
+                        assert cause.response is not None
                         assert 'invalid scopes' == cause.response.json()['error_description']
                         data = await common(['storage.read:/data/ana/project3/sub1'])
                         assert 'storage.read:/data/ana/project3/sub1' in data['scope']
@@ -330,6 +285,7 @@ async def test_device_auth(key, server, storage, monkeypatch):
                         if not cause:
                             logging.warning('%r', e.value)
                             assert False
+                        assert cause.response is not None
                         assert 'invalid scopes' == cause.response.json()['error_description']
                         with pytest.raises(Exception) as e:
                             await common(['storage.modify:/data/ana/project3/sub1'])
@@ -337,6 +293,7 @@ async def test_device_auth(key, server, storage, monkeypatch):
                         if not cause:
                             logging.warning('%r', e.value)
                             assert False
+                        assert cause.response is not None
                         assert 'invalid scopes' == cause.response.json()['error_description']
 
 
@@ -397,14 +354,14 @@ async def test_authorize(server, storage, monkeypatch):
                     cookies = requests.utils.dict_from_cookiejar(r.cookies)
                     url = None
                     try:
-                        r2 = session.post(action, data=data, cookies=cookies)
+                        r2 = session.post(action, data=data, cookies=cookies)  # ty: ignore
                         logging.info('cookies2: %r', r2.cookies)
                         url = r2.request.url
                         r2.raise_for_status()
                     except requests.exceptions.ConnectionError as e:
-                        if e.request:
-                            url = e.request.url
-                            if not url or not url.startswith(redirect_uri):
+                        if e.request and e.request.url:
+                            url = str(e.request.url)
+                            if not url.startswith(redirect_uri):
                                 raise
                     except requests.exceptions.RequestException as e:
                         if e.response:
@@ -514,14 +471,14 @@ async def test_static_client(server, storage, monkeypatch):
                 cookies = requests.utils.dict_from_cookiejar(r.cookies)
                 url = None
                 try:
-                    r2 = session.post(action, data=data, cookies=cookies)
+                    r2 = session.post(action, data=data, cookies=cookies)  # ty: ignore
                     logging.info('cookies2: %r', r2.cookies)
                     url = r2.request.url
                     r2.raise_for_status()
                 except requests.exceptions.ConnectionError as e:
-                    if e.request:
-                        url = e.request.url
-                        if not url or not url.startswith(redirect_uri):
+                    if e.request and e.request.url:
+                        url = str(e.request.url)
+                        if not url.startswith(redirect_uri):
                             raise
                 except requests.exceptions.RequestException as e:
                     if e.response:
@@ -614,6 +571,7 @@ async def test_token_exchange_impersonate(server, storage):
                     case 'test2':
                         with pytest.raises(requests.HTTPError) as e:
                             await common(['storage.modify:/data/ana/project1/sub1'])
+                        assert e.value.response is not None
                         assert 'invalid scopes' == e.value.response.json()['error_description']
                         data, rt = await common(['storage.read:/data/ana/project3/sub1'])
                         assert 'storage.read:/data/ana/project3/sub1' in data['scope']
@@ -621,9 +579,11 @@ async def test_token_exchange_impersonate(server, storage):
                     case 'non':
                         with pytest.raises(requests.HTTPError) as e:
                             await common(['storage.modify:/data/ana/project1/sub1'])
+                        assert e.value.response is not None
                         assert 'invalid scopes' == e.value.response.json()['error_description']
                         with pytest.raises(requests.HTTPError) as e:
                             await common(['storage.modify:/data/ana/project3/sub1'])
+                        assert e.value.response is not None
                         assert 'invalid scopes' == e.value.response.json()['error_description']
 
 
@@ -652,6 +612,7 @@ async def test_token_exchange_impersonate_bad_client(server, storage):
                     r = session.post(f'{address}/token', data=args, auth=(client_id, client_secret))
                     with pytest.raises(requests.HTTPError) as e:
                         r.raise_for_status()
+                    assert e.value.response is not None
                     assert 'cannot impersonate' == e.value.response.json()['error_description']
 
 
@@ -682,6 +643,7 @@ async def test_token_exchange_impersonate_bad_request(server, storage):
                     r = session.post(f'{address}/token', data=args, auth=(client_id, client_secret))
                     with pytest.raises(requests.HTTPError) as e:
                         r.raise_for_status()
+                    assert e.value.response is not None
                     assert 'subject_token (user-based impersonation) is not allowed' == e.value.response.json()['error_description']
 
                     # copied from https://www.keycloak.org/securing-apps/token-exchange#_impersonation
@@ -696,6 +658,7 @@ async def test_token_exchange_impersonate_bad_request(server, storage):
                     r = session.post(f'{address}/token', data=args, auth=(client_id, client_secret))
                     with pytest.raises(requests.HTTPError) as e:
                         r.raise_for_status()
+                    assert e.value.response is not None
                     assert 'audience of a different client is not supported' == e.value.response.json()['error_description']
 
 
@@ -770,6 +733,7 @@ async def test_token_exchange_client(server, storage):
                     case 'test2':
                         with pytest.raises(requests.HTTPError) as e:
                             await common(['storage.modify:/data/ana/project1/sub1'])
+                        assert e.value.response is not None
                         assert 'invalid scopes' == e.value.response.json()['error_description']
                         data, rt = await common(['storage.read:/data/ana/project3/sub1'])
                         assert 'storage.read:/data/ana/project3/sub1' in data['scope']
@@ -777,7 +741,9 @@ async def test_token_exchange_client(server, storage):
                     case 'non':
                         with pytest.raises(requests.HTTPError) as e:
                             await common(['storage.modify:/data/ana/project1/sub1'])
+                        assert e.value.response is not None
                         assert 'invalid scopes' == e.value.response.json()['error_description']
                         with pytest.raises(requests.HTTPError) as e:
                             await common(['storage.modify:/data/ana/project3/sub1'])
+                        assert e.value.response is not None
                         assert 'invalid scopes' == e.value.response.json()['error_description']
