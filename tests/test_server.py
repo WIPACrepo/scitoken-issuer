@@ -189,6 +189,7 @@ async def test_registration(server):
 
         with pytest.raises(requests.exceptions.HTTPError) as exc:
             await rc.request('PUT', path, {})
+        assert exc.value.response
         assert 405 == exc.value.response.status_code
 
 
